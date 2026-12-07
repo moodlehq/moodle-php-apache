@@ -4,14 +4,16 @@ A Moodle PHP environment configured for Moodle development based on [Official PH
 
 ### Versions
 
-| PHP Version  | Variant | Tags             | Status | Notes |
-|--------------|---------|------------------|--------|-------|
-| PHP 8.6      | Bookworm| 8.6, 8.6-bookworm| [![Test and publish 8.6](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml/badge.svg?branch=8.6-bookworm)](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml)||
-| PHP 8.5      | Bookworm| 8.5, 8.5-bookworm| [![Test and publish 8.5](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml/badge.svg?branch=8.5-bookworm)](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml)||
-| PHP 8.4      | Bookworm | 8.4, 8.4-bookworm| [![Test and publish 8.4](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml/badge.svg?branch=8.4-bookworm)](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml)|
-| PHP 8.3      | Bookworm | 8.3, 8.3-bookworm| [![Test and publish 8.3](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml/badge.svg?branch=8.3-bookworm)](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml)|
-| PHP 8.2      | Bookworm | 8.2, 8.2-bookworm| [![Test and publish 8.2](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml/badge.svg?branch=8.2-bookworm)](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml)|
-| PHP 8.1      | Bookworm | 8.1, 8.1-bookworm | [![Test and publish 8.1](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml/badge.svg?branch=8.1-bookworm)](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml)|
+[![Test and publish](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml/badge.svg?branch=main)](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml)
+
+| PHP Version | Variant | Tags |
+|-------------|---------|------|
+| PHP 8.6 | Bookworm | main, 8.6, 8.6-bookworm |
+| PHP 8.5 | Bookworm | 8.5, 8.5-bookworm |
+| PHP 8.4 | Bookworm | 8.4, 8.4-bookworm |
+| PHP 8.3 | Bookworm | 8.3, 8.3-bookworm |
+| PHP 8.2 | Bookworm | 8.2, 8.2-bookworm |
+| PHP 8.1 | Bookworm | 8.1, 8.1-bookworm |
 
 ## Example usage
 
@@ -25,12 +27,29 @@ $ docker run --name web0 -p 8080:80  -v $PWD:/var/www/html moodlehq/moodle-php-a
 * Preconfigured with all php extensions required for Moodle development and all database drivers
 * Serves content from `/var/www/html` or `/var/www/html/public` (for Moodle 5.1 onwards) by default.
 * Document root can be overridden
-* Both `linux/amd64` and `linux/arm64` images are being built. Note that `linux/arm64` doesn't support the sqlsrv and oci extensions yet. Other than that, both architectures work exactly the same.
+* Both `linux/amd64` and `linux/arm64` images are built. The oci extensions are not available on `linux/arm64`.
 * Verified by [automated tests](https://github.com/moodlehq/moodle-php-apache/actions/workflows/test_buildx_and_publish.yml).
-* Autobuilt from GHA, on push.
+* Built on push and checked daily for upstream base image, PHP and timezonedb updates.
 * Support for entrypoint scripts and PHP Configuration
 * Many common extensions available
 * Note that PHP 8.4 images do not include oci extensions as these are no longer supported by Moodle 5.0 onwards.
+
+### ARM64 SQL Server client
+
+The ARM64 SQLSRV extension uses Microsoft ODBC Driver 18, which enables
+encryption by default. Moodle's compatibility with this driver remains
+unresolved ([MDL-77678](https://moodle.atlassian.net/browse/MDL-77678)):
+database connections, including secondary connections, require testing against
+a separate SQL Server host. AMD64 continues to use ODBC Driver 17.
+
+### Upstream rebuilds
+
+The daily check rebuilds only images affected by a changed base image or a new
+PHP or timezonedb release. Base image digests are recorded in published images;
+older images without a recorded digest are rebuilt once. PHP 8.1 is built from
+pinned source: a newer PHP release requires manually updating the source version,
+checksum and patches, and the check emits a warning rather than repeatedly
+rebuilding the unchanged source.
 
 ## Configuration
 
