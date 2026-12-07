@@ -2,6 +2,8 @@ name: Conditional new builds
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
 
 permissions:
   actions: write
@@ -15,9 +17,11 @@ jobs:
       versions: ${{ steps.check.outputs.versions }}
     steps:
       - uses: actions/checkout@v7
-      - name: Check published images for new PHP and timezonedb releases
+      - name: Check upstream images and PHP and timezonedb releases
         id: check
-        run: echo "versions=$(bash .github/scripts/check-rebuilds.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          versions=$(bash .github/scripts/check-rebuilds.sh)
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
 
   Build:
     if: needs.Check.outputs.versions != ''

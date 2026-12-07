@@ -27,7 +27,12 @@ class BuildScriptsTest(unittest.TestCase):
         for version in ("8.1-bookworm", "8.2-bookworm", "8.6-bookworm"):
             directory = self.root / "versions" / version
             directory.mkdir(parents=True)
-            (directory / "Dockerfile").touch()
+            base = "debian:bookworm-slim" if version.startswith("8.1") else f"php:{version}"
+            dockerfile = f"ARG BASE_IMAGE={base}\n"
+            if version.startswith("8.1"):
+                dockerfile += "ENV PHP_VERSION 8.1.9\n"
+            (directory / "Dockerfile").write_text(dockerfile)
+        (self.root / "Dockerfile").write_text("ARG BASE_IMAGE=php:8.6-bookworm\n")
         self.env = os.environ.copy()
         self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
 
@@ -65,6 +70,18 @@ class BuildScriptsTest(unittest.TestCase):
         (directory / "Dockerfile").touch()
         self.assertNotEqual(self.run_script("build-matrix.sh").returncode, 0)
 
+    def test_build_matrix_pins_selected_upstream_images(self):
+        digest = "sha256:" + "a" * 64
+        self.command("docker", f'echo "{digest}"\n')
+        result = self.run_script("resolve-build-matrix.sh", "8.1-bookworm,8.6-bookworm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        images = json.loads(result.stdout)
+        self.assertEqual([image["id"] for image in images], ["8.1-bookworm", "8.6-bookworm"])
+        self.assertEqual(images[0]["base"], f"debian:bookworm-slim@{digest}")
+        self.assertEqual(images[1]["base"], f"php:8.6-bookworm@{digest}")
+        self.command("docker", "exit 1\n")
+        self.assertNotEqual(self.run_script("resolve-build-matrix.sh").returncode, 0)
+
     def test_published_tags_for_main_and_version(self):
         workflow = (ROOT / ".github" / "workflows" / "test_buildx_and_publish.yml").read_text()
         step = workflow.split("      - name: Calculate image tags\n", 1)[1]
@@ -94,11 +111,30 @@ class BuildScriptsTest(unittest.TestCase):
     def test_rebuild_selection_and_errors(self):
         self.command(
             "docker",
-            """case "$3" in
-    *:main) echo "8.6.0-dev 2026.1" ;;
-    *:8.1-bookworm) echo "8.1.9 2026.2" ;;
-    *:8.2-bookworm) echo "8.2.10 2026.1" ;;
-    *:8.6-bookworm) echo "8.6.0-dev 2026.2" ;;
+            """digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+case "$1" in
+    pull) ;;
+    buildx)
+        if [[ "${FAIL_BASE:-}" == 1 ]]; then exit 1; fi
+        echo "$digest" ;;
+    image)
+        if [[ "$3" == *":${UNLABELLED_TAG:-__none__}" ]]; then echo ""; exit 0; fi
+        if [[ "$3" == *":${CHANGED_TAG:-__none__}" ]]; then echo old; exit 0; fi
+        case "$3" in
+            *:main|*:8.6-bookworm) base=php:8.6-bookworm ;;
+            *:8.1-bookworm) base=debian:bookworm-slim ;;
+            *:8.2-bookworm) base=php:8.2-bookworm ;;
+            *) exit 1 ;;
+        esac
+        echo "$base@$digest" ;;
+    run)
+        case "$3" in
+            *:main) echo "8.6.0-dev ${OLD_TIMEZONE:-2026.1}" ;;
+            *:8.1-bookworm) echo "${PHP81_VERSION:-8.1.9} 2026.2" ;;
+            *:8.2-bookworm) echo "8.2.10 ${OLD_TIMEZONE:-2026.1}" ;;
+            *:8.6-bookworm) echo "8.6.0-dev 2026.2" ;;
+            *) exit 1 ;;
+        esac ;;
     *) exit 1 ;;
 esac
 """,
@@ -114,18 +150,47 @@ case "${*: -1}" in
         else echo 200
         fi ;;
     *version=8.1) echo '{"version":"8.1.10"}' ;;
-    *version=8.2) echo '{"version":"8.2.10"}' ;;
+    *version=8.2) echo "{\\"version\\":\\"${LATEST_PHP82:-8.2.10}\\"}" ;;
     *) exit 1 ;;
 esac
 """,
         )
         result = self.run_script("check-rebuilds.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "main,8.2-bookworm")
+        self.assertIn("pinned PHP source", result.stderr)
+        self.env["OLD_TIMEZONE"] = "2026.2"
+        result = self.run_script("check-rebuilds.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
+        self.env["CHANGED_TAG"] = "8.6-bookworm"
+        result = self.run_script("check-rebuilds.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "8.6-bookworm")
+        del self.env["CHANGED_TAG"]
+        self.env["UNLABELLED_TAG"] = "8.1-bookworm"
+        result = self.run_script("check-rebuilds.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "8.1-bookworm")
+        del self.env["UNLABELLED_TAG"]
+        self.env["LATEST_PHP82"] = "8.2.11"
+        result = self.run_script("check-rebuilds.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "8.2-bookworm")
+        del self.env["LATEST_PHP82"]
+        del self.env["OLD_TIMEZONE"]
+        self.env["PHP81_VERSION"] = "8.1.8"
+        result = self.run_script("check-rebuilds.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "main,8.1-bookworm,8.2-bookworm")
+        del self.env["PHP81_VERSION"]
         self.env["MISSING_TAG"] = "8.6-bookworm"
         result = self.run_script("check-rebuilds.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "main,8.1-bookworm,8.2-bookworm,8.6-bookworm")
+        self.assertEqual(result.stdout.strip(), "main,8.2-bookworm,8.6-bookworm")
+        self.env["FAIL_BASE"] = "1"
+        self.assertNotEqual(self.run_script("check-rebuilds.sh").returncode, 0)
+        del self.env["FAIL_BASE"]
         self.env["REGISTRY_FAILURE"] = "1"
         self.assertNotEqual(self.run_script("check-rebuilds.sh").returncode, 0)
         del self.env["REGISTRY_FAILURE"]

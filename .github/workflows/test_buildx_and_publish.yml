@@ -35,7 +35,9 @@ jobs:
         id: versions
         env:
           VERSIONS: ${{ inputs.versions }}
-        run: echo "matrix=$(bash .github/scripts/build-matrix.sh "$VERSIONS")" >> "$GITHUB_OUTPUT"
+        run: |
+          matrix=$(bash .github/scripts/resolve-build-matrix.sh "$VERSIONS")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   Test:
     needs: Discover
@@ -50,7 +52,8 @@ jobs:
       - name: Build image
         env:
           CONTEXT: ${{ matrix.image.context }}
-        run: docker build "$CONTEXT" -t moodle-php-apache:test
+          BASE_IMAGE: ${{ matrix.image.base }}
+        run: docker build --build-arg "BASE_IMAGE=$BASE_IMAGE" "$CONTEXT" -t moodle-php-apache:test
       - name: Run tests
         env:
           CONTEXT: ${{ matrix.image.context }}
@@ -104,6 +107,8 @@ jobs:
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.context }}/Dockerfile
           platforms: linux/amd64,linux/arm64
+          build-args: BASE_IMAGE=${{ matrix.image.base }}
+          labels: org.moodlehq.base-image=${{ matrix.image.base }}
           push: true
           tags: ${{ steps.tags.outputs.tags }}
 

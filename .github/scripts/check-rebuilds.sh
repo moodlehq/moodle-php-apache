@@ -22,7 +22,7 @@ if [[ ! "$latest_timezone" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
 fi
 rebuild=()
 
-while IFS= read -r version; do
+while IFS=$'\t' read -r version context; do
     image="moodlehq/moodle-php-apache:$version"
     status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' \
         "https://hub.docker.com/v2/repositories/moodlehq/moodle-php-apache/tags/$version")
@@ -38,6 +38,7 @@ while IFS= read -r version; do
             exit 1
             ;;
     esac
+    docker pull "$image" >&2
     current=$(docker run --rm "$image" php -r 'echo PHP_VERSION, " ", timezone_version_get(), "\n";' | tail -n 1)
     read -r php_version timezone_version <<< "$current"
     if [[ ! "$timezone_version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
@@ -46,6 +47,12 @@ while IFS= read -r version; do
     fi
 
     needs_rebuild=false
+    base=$(bash .github/scripts/base-image.sh "$context")
+    published_base=$(docker image inspect "$image" --format '{{ index .Config.Labels "org.moodlehq.base-image" }}')
+    if [[ "$base" != "$published_base" ]]; then
+        echo "$version: base image changed or not recorded" >&2
+        needs_rebuild=true
+    fi
     if is_newer "$timezone_version" "$latest_timezone"; then
         needs_rebuild=true
     fi
@@ -54,7 +61,19 @@ while IFS= read -r version; do
         php_series=${php_version%.*}
         latest_php=$(curl -fsSL --retry 3 "https://www.php.net/releases/?json&version=$php_series" |
             jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')
-        if is_newer "$php_version" "$latest_php"; then
+        if [[ "$version" == 8.1-bookworm ]]; then
+            pinned_php=$(sed -n 's/^ENV PHP_VERSION //p' "$context/Dockerfile")
+            if [[ ! "$pinned_php" =~ ^8\.1\.[0-9]+$ ]]; then
+                echo "Invalid pinned PHP version in $context/Dockerfile: $pinned_php" >&2
+                exit 1
+            fi
+            if [[ "$php_version" != "$pinned_php" ]]; then
+                needs_rebuild=true
+            fi
+            if is_newer "$pinned_php" "$latest_php"; then
+                echo "::warning::$version uses pinned PHP source; update its version, checksum and patches for PHP $latest_php" >&2
+            fi
+        elif is_newer "$php_version" "$latest_php"; then
             needs_rebuild=true
         fi
     elif [[ "$php_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+[-a-zA-Z0-9.]+$ ]]; then
@@ -68,7 +87,7 @@ while IFS= read -r version; do
     if [[ "$needs_rebuild" == true ]]; then
         rebuild+=("$version")
     fi
-done < <(jq -r '.[].id' <<< "$matrix")
+done < <(jq -r '.[] | [.id, .context] | @tsv' <<< "$matrix")
 
 if ((${#rebuild[@]} > 0)); then
     (IFS=,; echo "${rebuild[*]}")

@@ -1,4 +1,5 @@
-FROM php:8.3-apache-bookworm
+ARG BASE_IMAGE=php:8.3-apache-bookworm
+FROM ${BASE_IMAGE}
 
 # So we can use it anywhere for conditional stuff. Keeping BC with old (non-buildkit, builders)
 ARG TARGETPLATFORM

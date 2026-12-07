@@ -3,7 +3,8 @@
 # PHP does not publish a patched php:8.1 image, so this stage is the upstream docker-library/php
 # 8.1 bookworm apache Dockerfile (last version, 8.1.34), plus the patch step. Helper scripts
 # in php-base/ are copied unchanged from the official php:8.1-apache-bookworm image.
-FROM debian:bookworm-slim AS php-base
+ARG BASE_IMAGE=debian:bookworm-slim
+FROM ${BASE_IMAGE} AS php-base
 
 # prevent Debian's PHP packages from being installed
 # https://github.com/docker-library/php/pull/542
