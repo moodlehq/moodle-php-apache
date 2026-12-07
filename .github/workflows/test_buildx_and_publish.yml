@@ -2,7 +2,17 @@ name: Test, build and publish
 
 on:
   push:
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.rst'
+      - '**/*.adoc'
+      - 'docs/**'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.rst'
+      - '**/*.adoc'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       versions:
@@ -111,15 +121,3 @@ jobs:
           labels: org.moodlehq.base-image=${{ matrix.image.base }}
           push: true
           tags: ${{ steps.tags.outputs.tags }}
-
-  DockerHubDescription:
-    if: github.repository_owner == 'moodlehq' && github.ref == 'refs/heads/main' && contains(fromJson('["push", "workflow_dispatch", "workflow_call"]'), github.event_name)
-    needs: Publish
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: peter-evans/dockerhub-description@v5
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ env.DOCKERHUB_OWNER }}/${{ env.REPOSITORY }}
