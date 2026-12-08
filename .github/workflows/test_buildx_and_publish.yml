@@ -39,17 +39,22 @@ jobs:
       matrix: ${{ steps.versions.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Test build selection
         run: python3 tests/workflows/test_build_scripts.py
       - name: Discover build contexts
         id: versions
         env:
           VERSIONS: ${{ inputs.versions }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           matrix=$(bash .github/scripts/resolve-build-matrix.sh "$VERSIONS")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   Test:
+    if: needs.Discover.outputs.matrix != '[]'
     needs: Discover
     name: Test ${{ matrix.image.id }}
     runs-on: ubuntu-latest
@@ -70,7 +75,7 @@ jobs:
         run: bash .github/scripts/test-image.sh "$CONTEXT" moodle-php-apache:test
 
   Publish:
-    if: github.repository_owner == 'moodlehq' && github.ref == 'refs/heads/main' && contains(fromJson('["push", "workflow_dispatch", "workflow_call"]'), github.event_name)
+    if: needs.Discover.outputs.matrix != '[]' && github.repository_owner == 'moodlehq' && github.ref == 'refs/heads/main' && contains(fromJson('["push", "workflow_dispatch", "workflow_call"]'), github.event_name)
     needs: [Discover, Test]
     name: Publish ${{ matrix.image.id }}
     runs-on: ubuntu-latest
