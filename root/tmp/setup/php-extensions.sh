@@ -4,8 +4,11 @@ set -e
 
 echo "Installing apt dependencies"
 
+BUILD_PACKAGES_MBSTRING="libonig-dev"
+PACKAGES_MBSTRING="libonig5"
+
 # Build packages will be added during the build, but will be removed at the end.
-BUILD_PACKAGES="gettext libtool libcurl4-openssl-dev libfreetype6-dev libicu-dev libjpeg62-turbo-dev \
+BUILD_PACKAGES="${BUILD_PACKAGES_MBSTRING} gettext libtool libcurl4-openssl-dev libfreetype6-dev libicu-dev libjpeg62-turbo-dev \
   libldap2-dev libmariadb-dev libmemcached-dev libpng-dev libpq-dev libxml2-dev libxslt-dev \
   uuid-dev"
 
@@ -28,6 +31,7 @@ PACKAGES_LDAP="libldap-2.5-0"
 apt-get update
 apt-get install -y --no-install-recommends apt-transport-https \
     $BUILD_PACKAGES \
+    $PACKAGES_MBSTRING \
     $PACKAGES_POSTGRES \
     $PACKAGES_MYMARIA \
     $PACKAGES_RUNTIME \
@@ -41,6 +45,7 @@ docker-php-ext-configure zip --with-zip
 docker-php-ext-install zip
 
 docker-php-ext-install -j$(nproc) \
+    mbstring \
     exif \
     intl \
     mysqli \
