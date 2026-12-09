@@ -34,6 +34,8 @@ class BuildScriptsTest(unittest.TestCase):
             (directory / "Dockerfile").write_text(dockerfile)
         (self.root / "Dockerfile").write_text("ARG BASE_IMAGE=php:8.6-bookworm\n")
         self.env = os.environ.copy()
+        for variable in ("GITHUB_EVENT_NAME", "BASE_SHA", "HEAD_SHA"):
+            self.env.pop(variable, None)
         self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
 
     def run_script(self, name, *args):
@@ -49,6 +51,108 @@ class BuildScriptsTest(unittest.TestCase):
         path = self.bin / name
         path.write_text("#!/usr/bin/env bash\nset -eu\n" + body)
         path.chmod(0o755)
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", *args], cwd=self.root, env=self.env, text=True,
+        ).strip()
+
+    def init_history(self):
+        self.git("init", "--quiet")
+        self.git("config", "user.name", "Workflow test")
+        self.git("config", "user.email", "workflow@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("add", "Dockerfile", "versions")
+        self.git("commit", "--quiet", "-m", "Initial image contexts")
+        return self.git("rev-parse", "HEAD")
+
+    def commit_files(self, *paths):
+        self.git("add", "--all", "--", *paths)
+        self.git("commit", "--quiet", "-m", "Change image files")
+        return self.git("rev-parse", "HEAD")
+
+    def changed_images(self, base, head, event="push"):
+        result = self.run_script("changed-build-matrix.sh", base, head, event)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [image["id"] for image in json.loads(result.stdout)]
+
+    def test_changed_images_select_contexts_and_shared_changes(self):
+        base = self.init_history()
+        extension = self.root / "versions/8.6-bookworm/root/php-extensions.sh"
+        extension.parent.mkdir()
+        extension.write_text("version extensions\n")
+        (self.root / "root").mkdir()
+        (self.root / "root/php-extensions.sh").write_text("main extensions\n")
+        head = self.commit_files("versions", "root")
+        self.assertEqual(self.changed_images(base, head), ["main", "8.6-bookworm"])
+
+        extension.write_text("updated version extensions\n")
+        version_head = self.commit_files("versions")
+        self.assertEqual(self.changed_images(head, version_head), ["8.6-bookworm"])
+        (self.root / "tests/fixtures").mkdir(parents=True)
+        (self.root / "tests/fixtures/check-extensions.php").touch()
+        (self.root / "versions/8.1-bookworm/README.md").write_text("Documentation\n")
+        fixture_head = self.commit_files("tests", "versions")
+        self.assertEqual(self.changed_images(version_head, fixture_head), ["main"])
+        (self.root / "tests/workflows").mkdir(parents=True)
+        (self.root / "tests/workflows/test_example.py").touch()
+        shared_head = self.commit_files("tests")
+        self.assertEqual(
+            self.changed_images(fixture_head, shared_head),
+            ["main", "8.1-bookworm", "8.2-bookworm", "8.6-bookworm"],
+        )
+
+    def test_changed_images_ignore_docs_and_handle_renames_and_deletions(self):
+        base = self.init_history()
+        (self.root / "README.md").write_text("Documentation\n")
+        docs_head = self.commit_files("README.md")
+        self.assertEqual(self.changed_images(base, docs_head), [])
+        self.git("mv", "versions/8.2-bookworm/Dockerfile", "versions/8.6-bookworm/old-Dockerfile")
+        renamed_head = self.commit_files("versions")
+        self.assertEqual(self.changed_images(docs_head, renamed_head), ["8.6-bookworm"])
+        # A removed context is no longer buildable, but the rename destination is.
+        self.git("mv", "versions/8.6-bookworm/old-Dockerfile", "versions/8.1-bookworm/extra-file")
+        moved_head = self.commit_files("versions")
+        self.assertEqual(self.changed_images(renamed_head, moved_head), ["8.1-bookworm", "8.6-bookworm"])
+        self.git("rm", "versions/8.1-bookworm/extra-file")
+        deleted_head = self.commit_files("versions")
+        self.assertEqual(self.changed_images(moved_head, deleted_head), ["8.1-bookworm"])
+
+    def test_changed_images_use_pr_merge_base_and_fall_back_on_missing_history(self):
+        base = self.init_history()
+        (self.root / "versions/8.6-bookworm/new-file").touch()
+        head = self.commit_files("versions")
+        self.git("checkout", "--quiet", "--detach", base)
+        (self.root / "versions/8.2-bookworm/new-file").touch()
+        target = self.commit_files("versions")
+        self.assertEqual(self.changed_images(target, head, "pull_request"), ["8.6-bookworm"])
+        self.assertEqual(
+            self.changed_images("0" * 40, head),
+            ["main", "8.1-bookworm", "8.2-bookworm", "8.6-bookworm"],
+        )
+
+    def test_resolved_matrix_filters_pushes_and_preserves_manual_selection(self):
+        base = self.init_history()
+        (self.root / "versions/8.6-bookworm/new-file").touch()
+        head = self.commit_files("versions")
+        self.command("docker", 'echo "sha256:' + "a" * 64 + '"\n')
+        self.env.update({"GITHUB_EVENT_NAME": "push", "BASE_SHA": base, "HEAD_SHA": head})
+        result = self.run_script("resolve-build-matrix.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([image["id"] for image in json.loads(result.stdout)], ["8.6-bookworm"])
+        result = self.run_script("resolve-build-matrix.sh", "8.1-bookworm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([image["id"] for image in json.loads(result.stdout)], ["8.1-bookworm"])
+        self.env["BASE_SHA"] = head
+        self.command("docker", "exit 1\n")
+        result = self.run_script("resolve-build-matrix.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [])
+        self.command("docker", 'echo "sha256:' + "a" * 64 + '"\n')
+        self.env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+        result = self.run_script("resolve-build-matrix.sh", "8.1-bookworm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([image["id"] for image in json.loads(result.stdout)], ["8.1-bookworm"])
 
     def test_matrix_selection_and_unknown_version(self):
         result = self.run_script("build-matrix.sh")

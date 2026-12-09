@@ -42,6 +42,14 @@ unresolved ([MDL-77678](https://moodle.atlassian.net/browse/MDL-77678)):
 database connections, including secondary connections, require testing against
 a separate SQL Server host. AMD64 continues to use ODBC Driver 17.
 
+### Build selection
+
+Pushes and pull requests build only the changed image contexts. Changes under
+`versions/<version>/` select that version; changes to the root Dockerfile,
+`root/` or root image tests select `main`. Shared build scripts and workflow
+changes select all images, while documentation is ignored. Manual builds retain
+the optional `versions` filter (empty builds all).
+
 ### Upstream rebuilds
 
 The daily check rebuilds only images affected by a changed base image or a new
