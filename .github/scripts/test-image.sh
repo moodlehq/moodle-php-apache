@@ -59,6 +59,37 @@ start_container \
 docker exec "$name" php /var/www/html/test.php
 docker exec "$name" php /var/www/html/check-ini.php
 docker exec "$name" php /var/www/html/check-entrypoint-scripts.php
+if [[ "$context" != */versions/8.1-bookworm ]]; then
+    docker exec "$name" sh -ec '
+        test "$phpcmd" = php
+        test "$gitcmd" = git
+        test -z "${PACKAGES_JAVA+x}"
+        test -z "${PACKAGES_RUNTIME+x}"
+        for command in composer php git curl unzip jq; do
+            command -v "$command" >/dev/null
+        done
+        test -f /etc/ssl/certs/ca-certificates.crt
+    '
+    for version in 22 24 26; do
+        docker run --rm -e "NODE_VERSION=$version" "$image" sh -ec '
+            case "$(node --version)" in "v${NODE_VERSION}."*) ;; *) exit 1 ;; esac
+            npm --version
+            npx --version
+            test "$validator" = "/usr/local/node${NODE_VERSION}/lib/node_modules/vnu-jar/build/dist/vnu.jar"
+            java -jar "$validator" --version
+        '
+    done
+    for version in 20 ""; do
+        if output=$(docker run --rm -e "NODE_VERSION=$version" "$image" true 2>&1); then
+            echo "Unexpected success for NODE_VERSION='$version'" >&2
+            exit 1
+        fi
+        if [[ "$output" != *"Unsupported NODE_VERSION='$version'"* ]]; then
+            echo "Missing error for NODE_VERSION='$version': $output" >&2
+            exit 1
+        fi
+    done
+fi
 if [[ -f "$fixtures/check-php-patches.php" ]]; then
     docker exec "$name" php /var/www/html/check-php-patches.php
 fi
